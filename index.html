@@ -195,8 +195,10 @@ const ICON = {
 const bPause = document.getElementById('bPause'), bRestart = document.getElementById('bRestart'), bMute = document.getElementById('bMute');
 let iconKey = '';
 function syncIcons() {
-  const k = (state === 'paused' ? 'p' : 'r') + (muted ? 'm' : 's');
+  const inGame = state === 'play' || state === 'paused';
+  const k = (state === 'paused' ? 'p' : 'r') + (muted ? 'm' : 's') + (inGame ? 'g' : 'x');
   if (k === iconKey) return; iconKey = k;
+  bPause.style.display = bRestart.style.display = inGame ? '' : 'none';
   bPause.innerHTML = state === 'paused' ? ICON.play : ICON.pause;
   bPause.setAttribute('aria-label', state === 'paused' ? 'Resume' : 'Pause');
   bRestart.innerHTML = ICON.restart;
@@ -205,7 +207,7 @@ function syncIcons() {
 }
 const press = (el, fn) => el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); initAudio(); fn(); });
 press(bPause, () => togglePause());
-press(bRestart, () => startGame());
+press(bRestart, () => { if (state === 'play' || state === 'paused') startGame(); });
 press(bMute, () => { setMuted(!muted); iconKey = ''; });
 
 /* ---------- world & state ---------- */
@@ -234,6 +236,7 @@ function setState(s) {
   document.body.classList.toggle('nopad', s === 'intro' || s === 'outro');
 }
 function startGame() { newGame(); setState('play'); sfx.click(); }
+function goMenu() { newGame(); input.left = input.right = input.jump = input.fire = false; setState('start'); sfx.click(); }
 
 /* ---------- story cutscenes ---------- */
 let cs = { i: 0, t: 0, kind: 'intro' };
@@ -276,7 +279,7 @@ function menuButtons() {
   if (state === 'paused') return showGuide ? [{ l: 'BACK', x: 240, y: 300, w: 160, h: 38, f: () => showGuide = false }]
     : [{ l: 'RESUME', x: 230, y: 130, w: 180, h: 38, f: togglePause },
        { l: 'RESTART', x: 230, y: 178, w: 180, h: 38, f: startGame },
-       { l: 'CONTROLS GUIDE', x: 230, y: 226, w: 180, h: 38, f: () => { showGuide = true; sfx.click(); } }];
+       { l: 'MAIN MENU', x: 230, y: 226, w: 180, h: 38, f: goMenu }];
   if (state === 'over' || state === 'win') return [{ l: 'PLAY AGAIN', x: 230, y: 215, w: 180, h: 44, f: () => { if (stateTime > 20) startGame(); } }];
   return [];
 }
@@ -426,9 +429,9 @@ function update() {
         if (--b.t <= 0) { b.state = 'aim'; b.t = 70; sfx.warn(); }
       } else if (b.state === 'aim') {                              // telegraph: barrel glows, "!" shown
         if (--b.t <= 0) {
-          const mx = b.face < 0 ? b.x - 14 : b.x + b.w + 14;
-          ebullets.push({ x: mx - 7, y: b.y + 8, w: 14, h: 14, vx: b.face * 2.3, vy: 0 });
-          sfx.cannon(); shake = Math.max(shake, 5); sparks(mx, b.y + 15, '#ffb347', 8, 3); smoke(mx, b.y + 15, 4);
+          const mx = b.face < 0 ? b.x - 18 : b.x + b.w + 18;          // tip of the barrel
+          ebullets.push({ x: b.face < 0 ? mx - 14 : mx, y: b.y + 13, w: 14, h: 14, vx: b.face * 2.3, vy: 0 });
+          sfx.cannon(); shake = Math.max(shake, 5); sparks(mx, b.y + 20, '#ffb347', 8, 3); smoke(mx, b.y + 20, 4);
           b.shots++; b.state = 'recover'; b.t = 40;
         }
       } else if (b.state === 'recover') { if (--b.t <= 0) { b.state = 'move'; b.t = b.shots % 3 === 0 ? 150 : 90; } }
@@ -569,7 +572,8 @@ function drawDrone(e) {
 function drawTank() {
   const b = boss, f = b.face, x = Math.round(b.x), y = Math.round(b.y);
   const fl = b.flash > 0, dead = b.dying > 0;
-  const px = (ox, oy, w, h, c) => R(f > 0 ? x + ox : x + b.w - ox - w, y + oy, w, h, c);
+  // sprite is authored with the cannon on the LEFT; mirror it when the player is on the right
+  const px = (ox, oy, w, h, c) => R(f < 0 ? x + ox : x + b.w - ox - w, y + oy, w, h, c);
   const hull = fl ? '#fff' : dead ? '#3a3a3a' : '#5a6b4a', hl = fl ? '#fff' : dead ? '#2a2a2a' : '#7a8f64', dk = fl ? '#fff' : '#3a4630';
   // tracks
   px(2, 40, 106, 14, '#2a2a30'); px(2, 40, 106, 3, '#44444c');
@@ -585,8 +589,8 @@ function drawTank() {
   // cannon (extends forward, recoils)
   const aim = b.state === 'aim', glow = aim && Math.floor(b.t / 6) % 2;
   px(-14, 16, 32, 8, '#444a50'); px(-14, 16, 32, 2, '#6a7078'); px(-18, 14, 8, 12, glow ? '#ff4030' : '#2c3036');
-  if (aim) { const mx = f < 0 ? x - 20 : x + b.w + 20; R(mx - 3, y - 14 - Math.sin(b.t) * 2, 6, 14, '#ff3030'); R(mx - 3, y + 4, 6, 6, '#ff3030'); }   // "!" warning
-  if (b.state === 'recover' && b.t > 30) { const mx = f < 0 ? x - 26 : x + b.w + 18; R(mx, y + 12, 10, 12, '#fff3a0'); R(mx + (f < 0 ? -6 : 6), y + 15, 6, 6, '#ff9a30'); }
+  if (aim) { const mx = f < 0 ? x - 12 : x + b.w + 12; R(mx - 3, y - 14 - Math.sin(b.t) * 2, 6, 14, '#ff3030'); R(mx - 3, y + 4, 6, 6, '#ff3030'); }   // "!" warning
+  if (b.state === 'recover' && b.t > 30) { const mx = f < 0 ? x - 28 : x + b.w + 18; R(mx, y + 14, 10, 12, '#fff3a0'); R(mx + (f < 0 ? -6 : 6), y + 17, 6, 6, '#ff9a30'); }
   if (dead && Math.floor(b.dying / 4) % 2) R(x + 10, y + 10, 40, 14, '#ff7a30');
 }
 function drawBall(c) {
@@ -794,14 +798,18 @@ function drawCutscene() {
       if (t > 150) { ctx.globalAlpha = Math.min(1, (t - 150) / 20) * (1 - Math.max(0, (t - 175) / 30)); R(0, 0, W, 282, '#fff'); ctx.globalAlpha = 1; }
     }
   } else if (intro) {
+    // raise the camera so the ground sits inside the 282px cutscene viewport
+    const CAM = 56, G = GROUND - CAM;
+    ctx.save(); ctx.translate(0, -CAM);
     drawBackground();
     const k0 = [0, 30, 55];
     [90, 520, 420].forEach((ex, i) => { const k = (t + k0[i]) % 90; if (k < 16) { R(ex - k, GROUND - 40 - k, k * 2 + 6, k * 2 + 6, '#ffb030'); R(ex - k / 2, GROUND - 36 - k / 2, k + 2, k + 2, '#ffee90'); } else if (k < 60) { ctx.globalAlpha = .5; R(ex - 4, GROUND - 60 - (k - 16) * .6, 14, 14, '#555'); ctx.globalAlpha = 1; } });
     const bob = t < 20 ? 0 : Math.abs(Math.sin(t * 0.2)) * 2;
     drawKid(300, GROUND - 36 - bob, 'stand', { helmet: true, gun: true, wide: true });
-    if (t > 25) text('?!', 318, GROUND - 52 - bob, 18, '#ffe066');
+    if (t > 25) text('?!', 308, GROUND - 52 - bob, 18, '#ffe066', 'left');
+    ctx.restore();
     if (t < 25) { ctx.globalAlpha = 1 - t / 25; R(0, 0, W, 282, '#fff'); ctx.globalAlpha = 1; }
-    drawBubble(S.lines, S.bx, S.by, 300, 25, t);
+    drawBubble(S.lines, 250, 40, 300, 25, t);
   } else {
     // ending: transition from exploding tank back to the living room
     if (t < 40) {
@@ -831,7 +839,7 @@ function drawCutscene() {
 function drawPause() {
   ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, W, H);
   if (showGuide) return drawGuide();
-  text('PAUSED', W / 2, 100, 44, '#ffcf3a');
+  text('GAME PAUSED', W / 2, 100, 40, '#ffcf3a');
   menuButtons().forEach(drawBtn);
   text('Press P or Esc to resume', W / 2, 295, 12, '#cfd3ff');
 }
