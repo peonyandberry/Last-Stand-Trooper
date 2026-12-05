@@ -107,13 +107,23 @@ function holdOn() {
   if (sdkHold !== 1) return;
   for (const k in input) input[k] = false;
   for (const el of document.querySelectorAll('.btn.on')) el.classList.remove('on');
-  if (AC) { try { master.gain.value = 0; AC.suspend(); } catch (e) {} }
+  applyAudio();
 }
 function holdOff() {
   if (sdkHold === 0) return;
   if (--sdkHold !== 0) return;
   accReset = true;
-  if (AC) { try { master.gain.value = muted ? 0 : 0.8; AC.resume(); } catch (e) {} }
+  applyAudio();
+}
+/* Single place that decides audio state. Silent while the SDK/an ad holds the game OR the player has paused;
+   otherwise follows the player's own mute toggle. Neither source can un-silence the other. */
+function applyAudio() {
+  if (!AC || !master) return;
+  const silent = sdkHold > 0 || state === 'paused';
+  try {
+    master.gain.value = (silent || muted) ? 0 : 0.8;
+    if (silent) AC.suspend(); else AC.resume();
+  } catch (e) {}
 }
 let accReset = false;
 let sdkPaused = false;
@@ -175,7 +185,7 @@ async function waitFor(test, ms) {                   // poll until test() is tru
   try {
     if (!(await waitFor(() => GamePix.lifecycle && typeof GamePix.lifecycle.loaded === 'function', 5000))) { clearTimeout(guard); ready = true; return; }
     const L = GamePix.lifecycle;
-    if (typeof L.loading === 'function') { L.loading(0); L.loading(100); }
+    if (typeof L.loading === 'function') { L.loading(0); L.loading(50); L.loading(100); }
     if (typeof L.loaded === 'function') { await L.loaded(); loadedOk = true; }
   } catch (e) {}
   clearTimeout(guard); ready = true;
@@ -199,11 +209,11 @@ function showAd(cb) {
 let AC = null, master = null, musicG = null, noiseBuf = null, muted = false;
 try { muted = localStorage.getItem('lst_mute') === '1'; } catch (e) {}
 function initAudio() {
-  if (AC) { if (AC.state === 'suspended' && !sdkHold) AC.resume(); return; }
+  if (AC) { applyAudio(); return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
-    master = AC.createGain(); master.gain.value = (muted || sdkHold) ? 0 : 0.8; master.connect(AC.destination);
-    if (sdkHold) AC.suspend();
+    master = AC.createGain(); master.gain.value = 0; master.connect(AC.destination);
+    applyAudio();
     musicG = AC.createGain(); musicG.gain.value = 0.3; musicG.connect(master);
     noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -214,7 +224,7 @@ function initAudio() {
 function setMuted(m) {
   muted = m;
   try { localStorage.setItem('lst_mute', m ? '1' : '0'); } catch (e) {}
-  if (master && !sdkHold) master.gain.value = m ? 0 : 0.8;
+  applyAudio();
 }
 function tone(f, dur, type = 'square', vol = 0.1, slide = 0, delay = 0, dest) {
   if (!AC) return;
@@ -256,8 +266,8 @@ let nextT = 0, mstep = 0;
 const BASS = [0, 0, 12, 0, 0, 0, 12, 0, 5, 5, 17, 5, 7, 7, 19, 7];
 const LEAD = [12, -1, 19, -1, 24, -1, 19, -1, 17, -1, 24, -1, 19, -1, 16, -1];
 function musicTick() {
-  if (!AC || sdkHold) return;
-  if (state !== 'start' && state !== 'play' && state !== 'intro') { nextT = 0; return; }
+  if (!AC || sdkHold > 0 || state === 'paused') return;
+  if (state !== 'play') { nextT = 0; return; }       // music only during active gameplay (not title/cutscenes/menus)
   if (nextT < AC.currentTime) nextT = AC.currentTime + 0.05;
   const sd = 60 / 138 / 2;
   while (nextT < AC.currentTime + 0.15) {
@@ -346,12 +356,16 @@ function newGame() {
   startWave(1);
 }
 function startWave(n) { wave = n; toSpawn = 4 + n * 3 - (n === 3 ? 3 : 0); spawnTimer = 60; banner = 150; sfx.wave(); }
+let gameOverAdTimer = 0;
+function clearGameOverAd() { if (gameOverAdTimer) { clearTimeout(gameOverAdTimer); gameOverAdTimer = 0; } }
 function setState(s) {
+  if (s !== 'over') clearGameOverAd();               // a delayed Game Over ad must never outlive the Game Over screen
   state = s; stateTime = 0; showGuide = false; showCredits = false;
   document.body.classList.toggle('nopad', s === 'intro' || s === 'outro');
+  applyAudio();                                      // silences audio while paused, restores it otherwise (sdkHold respected)
 }
-function startGame() { newGame(); setState('play'); sfx.click(); gpGameStart(); }
-function goMenu() { newGame(); input.left = input.right = input.jump = input.fire = false; setState('start'); sfx.click(); }
+function startGame() { clearGameOverAd(); newGame(); setState('play'); sfx.click(); gpGameStart(); }
+function goMenu() { clearGameOverAd(); newGame(); input.left = input.right = input.jump = input.fire = false; setState('start'); sfx.click(); }
 
 /* ---------- story cutscenes ---------- */
 let cs = { i: 0, t: 0, kind: 'intro' };
@@ -372,7 +386,7 @@ function csNext() {
   if (cs.i < csList().length - 1) { cs.i++; cs.t = 0; sfx.click(); } else csDone();
 }
 function togglePause() {
-  if (state === 'play') { setState('paused'); sfx.click(); }
+  if (state === 'play') { sfx.click(); setState('paused'); }   // click first: nothing may be scheduled on a suspended context
   else if (state === 'paused') { setState('play'); sfx.click(); }
 }
 function openCredits() { showCredits = true; sfx.click(); }
@@ -467,7 +481,7 @@ function hurtPlayer(fromX) {
   p.hp--; p.inv = 100; p.vy = -5; shake = Math.max(shake, 8);
   p.x += (p.x < fromX ? -1 : 1) * 18;
   sparks(p.x + 8, p.y + 12, '#ff4d4d', 10); sfx.hurt();
-  if (p.hp <= 0) { explode(p.x + 8, p.y + 12, false); setState('over'); sfx.gameover(); gpMoment('sadMoment', 'game_over'); setTimeout(() => { if (state === 'over') showAd(); }, 1800); }
+  if (p.hp <= 0) { explode(p.x + 8, p.y + 12, false); setState('over'); sfx.gameover(); gpMoment('sadMoment', 'game_over'); clearGameOverAd(); gameOverAdTimer = setTimeout(() => { gameOverAdTimer = 0; if (state === 'over') showAd(); }, 1800); }
 }
 function killEnemy(e) {
   score += e.tough ? 300 : e.kind === 'drone' ? 150 : 100;
