@@ -152,7 +152,7 @@ function hookSdk() {
   const t0 = performance.now();
   const iv = setInterval(() => {
     if (hookSdk()) return stop();
-    if (performance.now() - t0 > 15000) stop();
+    if (performance.now() - t0 > 4000) stop();
   }, 50);
   addEventListener('load', tryNow);
   document.addEventListener('DOMContentLoaded', tryNow);
@@ -220,7 +220,7 @@ function setMuted(m) {
   applyAudio();
 }
 function tone(f, dur, type = 'square', vol = 0.1, slide = 0, delay = 0, dest) {
-  if (!AC) return;
+  if (!AC || sdkHold > 0 || muted) return;           // nothing is scheduled while held/muted, so no stale notes replay on resume
   const t = AC.currentTime + Math.max(0, delay), o = AC.createOscillator(), g = AC.createGain();
   o.type = type; o.frequency.setValueAtTime(f, t);
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, f + slide), t + dur);
@@ -228,7 +228,7 @@ function tone(f, dur, type = 'square', vol = 0.1, slide = 0, delay = 0, dest) {
   o.connect(g); g.connect(dest || master); o.start(t); o.stop(t + dur + 0.03);
 }
 function noise(dur, vol = 0.1, ftype = 'lowpass', f0 = 2000, f1 = 200, delay = 0, dest) {
-  if (!AC) return;
+  if (!AC || sdkHold > 0 || muted) return;
   const t = AC.currentTime + Math.max(0, delay), s = AC.createBufferSource(), fl = AC.createBiquadFilter(), g = AC.createGain();
   s.buffer = noiseBuf; fl.type = ftype;
   fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
@@ -340,7 +340,7 @@ function menuStep(s, d) {
 }
 function menuMusicTick() {
   if (!menuG) return;
-  const want = state === 'start' && musicOn && !document.hidden, now = AC.currentTime;
+  const want = state === 'start' && musicOn && !muted && !document.hidden && sdkHold === 0, now = AC.currentTime;
   if (want !== menuWant) {                                           // fade in / out; never restarts the scheduler
     menuWant = want; menuG.gain.cancelScheduledValues(now);
     menuG.gain.setTargetAtTime(want ? MENU_LEVEL : 0, now, want ? 0.7 : 0.45);
@@ -372,12 +372,16 @@ addEventListener('keyup', e => { const k = keyMap[e.code]; if (k) input[k] = fal
    Only the Page Visibility API below, the pause button, GamePix.pause and ads pause play.
    Blur only releases held keys so a missed keyup can't leave a key stuck. */
 addEventListener('blur', () => { for (const k in input) if (!touchHeld(k)) input[k] = false; });
-/* Tab switch = silent SDK-style hold (no "GAME PAUSED" overlay). Own flag so it can't cancel a platform/ad hold. */
-let tabHeld = false;
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (!tabHeld) { tabHeld = true; holdOn(); } }
-  else if (tabHeld) { tabHeld = false; holdOff(); }
-});
+/* Tab switch / new tab = real manual pause: shows the GAME PAUSED overlay and silences audio via applyAudio().
+   No click sfx on a hidden tab. Returning to the tab leaves the game paused until the player hits RESUME / P / Esc.
+   SDK and ad pauses stay on the separate holdOn()/holdOff() path and still auto-resume. */
+function tabAutoPause() {
+  if (state !== 'play') return;
+  input.left = input.right = input.jump = input.fire = false;
+  setState('paused');
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) tabAutoPause(); });
+addEventListener('pagehide', tabAutoPause);
 
 const touchPtrs = {};
 const touchHeld = k => !!(touchPtrs[k] && touchPtrs[k].size);
