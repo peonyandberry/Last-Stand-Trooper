@@ -132,21 +132,6 @@ function sdkResume() { if (sdkPaused) { sdkPaused = false; holdOff(); } }
 /* Register the v3 pause/resume listeners exactly once, as soon as GamePix.events exists.
    The SDK can build `events` after the script tag runs, so retry on every early hook and poll briefly. */
 let hooked = false;
-/* Legacy aliases so Local Dev's inspector also finds a callback. Each is bound only if the property is not
-   already a function, so we never overwrite anything the SDK defines. Both handlers are idempotent, so being
-   reachable through several routes can't double-pause. */
-function bindLegacy() {
-  if (!hasGP()) return;
-  try { if (typeof GamePix.pause !== 'function') GamePix.pause = sdkPause; } catch (e) {}
-  try { if (typeof GamePix.resume !== 'function') GamePix.resume = sdkResume; } catch (e) {}
-  try {
-    const o = GamePix.on;
-    if (o && (typeof o === 'object' || typeof o === 'function')) {
-      if (typeof o.pause !== 'function') o.pause = sdkPause;
-      if (typeof o.resume !== 'function') o.resume = sdkResume;
-    }
-  } catch (e) {}
-}
 function hookSdk() {
   if (!hasGP()) return false;
   if (!hooked) {
@@ -158,7 +143,6 @@ function hookSdk() {
       }
     } catch (e) {}
   }
-  bindLegacy();
   return hooked;
 }
 (function ensureHook() {
@@ -168,7 +152,7 @@ function hookSdk() {
   const t0 = performance.now();
   const iv = setInterval(() => {
     if (hookSdk()) return stop();
-    if (performance.now() - t0 > 15000) stop();      // give up polling; legacy aliases were bound on every attempt
+    if (performance.now() - t0 > 15000) stop();
   }, 50);
   addEventListener('load', tryNow);
   document.addEventListener('DOMContentLoaded', tryNow);
@@ -388,7 +372,12 @@ addEventListener('keyup', e => { const k = keyMap[e.code]; if (k) input[k] = fal
    Only the Page Visibility API below, the pause button, GamePix.pause and ads pause play.
    Blur only releases held keys so a missed keyup can't leave a key stuck. */
 addEventListener('blur', () => { for (const k in input) if (!touchHeld(k)) input[k] = false; });
-document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !sdkHold) togglePause(); });
+/* Tab switch = silent SDK-style hold (no "GAME PAUSED" overlay). Own flag so it can't cancel a platform/ad hold. */
+let tabHeld = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (!tabHeld) { tabHeld = true; holdOn(); } }
+  else if (tabHeld) { tabHeld = false; holdOff(); }
+});
 
 const touchPtrs = {};
 const touchHeld = k => !!(touchPtrs[k] && touchPtrs[k].size);
